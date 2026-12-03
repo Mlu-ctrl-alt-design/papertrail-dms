@@ -19,6 +19,8 @@ import {
   sessionOpen, hasWhatsAppConsent, CONSENT_LABEL,
 } from "./data.js";
 import { ERROR_CODES } from "./helpers.js";
+import { CONTENT, reviewSubmission, twilioSid } from "./registry.js";
+import { SOURCE_LABEL, CONSENT_POLICY } from "./optin.js";
 
 export const CommsContext = createContext(null);
 export const useComms = () => useContext(CommsContext);
@@ -190,6 +192,89 @@ export function useCommsStore() {
   const [history, setHistory] = useState(HISTORY);
   const timer = useRef(null);
 
+  // ── Content template registry ──────────────────────────────────────────────
+  // Authoring and Meta approval are separate acts, so the registry holds its
+  // own state: a template can exist, and still not be sendable on WhatsApp.
+  const [content, setContent] = useState(CONTENT);
+  const reviewTimers = useRef([]);
+
+  // ── Consent ────────────────────────────────────────────────────────────────
+  // Opt-in captured in this session, overlaid on the employee register. The
+  // overlay rather than a mutation of EMPLOYEES is what lets an opt-in captured
+  // on the Opt-in screen change who the next broadcast can reach.
+  const [consent, setConsent] = useState({});
+
+  useEffect(() => {
+    const t = reviewTimers;
+    return () => t.current.forEach(clearTimeout);
+  }, []);
+
+  // Create a template in the Builder. Authored only — not submitted.
+  const createContent = (draft) => {
+    const id = `ct-${Date.now().toString(36)}`;
+    setContent((c) => [{
+      ...draft,
+      id,
+      sid: twilioSid("HX", draft.friendlyName || id),
+      status: "draft",
+      quality: "none",
+      sent30d: 0,
+      linksTo: null,
+      createdOn: new Date().toLocaleDateString("en-ZA", { day: "2-digit", month: "short", year: "numeric" }),
+    }, ...c]);
+    return id;
+  };
+
+  // Submit to Meta. Goes to "In review" immediately, then lands on whatever
+  // Meta would actually return for this content and category.
+  const submitContent = (id) => {
+    const today = new Date().toLocaleDateString("en-ZA", { day: "2-digit", month: "short", year: "numeric" });
+    setContent((c) => c.map((x) => (x.id === id
+      ? { ...x, status: "pending", submittedOn: today, rejection: null }
+      : x)));
+    const t = setTimeout(() => {
+      setContent((c) => c.map((x) => {
+        if (x.id !== id) return x;
+        const verdict = reviewSubmission(x);
+        return verdict
+          ? { ...x, status: "rejected", decidedOn: today, rejection: { code: verdict.id, text: verdict.text } }
+          : { ...x, status: "approved", decidedOn: today, rejection: null };
+      }));
+    }, 2600);
+    reviewTimers.current.push(t);
+  };
+
+  const updateContent = (id, patch) =>
+    setContent((c) => c.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+
+  // Record an opt-in or opt-out against an employee.
+  const recordConsent = (employeeId, status, source) => {
+    const when = new Date().toLocaleString("en-ZA", {
+      day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+    });
+    setConsent((m) => ({
+      ...m,
+      [employeeId]: {
+        waConsent: status,
+        consentAt: status === "opted_out"
+          ? `STOP received ${when}`
+          : `${SOURCE_LABEL[source] || "Captured"} · ${when}`,
+        consentSource: source,
+        consentVersion: CONSENT_POLICY.version,
+        consentCapturedBy: source === "keyword" || source === "qr" ? "Employee" : "M. Manda",
+        // An employee who has just messaged us has an open service window.
+        sessionHours: source === "keyword" || source === "qr" ? 24 : 0,
+      },
+    }));
+  };
+
+  const resetConsent = () => setConsent({});
+
+  const withConsent = (e) => (consent[e.id] ? { ...e, ...consent[e.id] } : e);
+  const roster = useMemo(() => EMPLOYEES.map(withConsent),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [consent]);
+
   useEffect(() => () => timer.current && clearTimeout(timer.current), []);
 
   // ── Derived composition state ──────────────────────────────────────────────
@@ -204,7 +289,9 @@ export function useCommsStore() {
   const channels = channelIds.map((id) => channelById(id));
   const freeForm = Boolean(template.freeForm);
 
-  const members = useMemo(() => segmentMembers(segment), [segment]);
+  const members = useMemo(() => segmentMembers(segment).map(withConsent),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [segment, consent]);
   const recipients = useMemo(
     () => members.filter((m) => !excluded.includes(m.id) && routeFor(m, channelIds, freeForm)),
     [members, excluded, channelIds, freeForm],
@@ -384,10 +471,12 @@ export function useCommsStore() {
       campaign, history,
       send, resetComposer, archiveAndReset,
       channelById,
+      content, createContent, submitContent, updateContent,
+      roster, consent, recordConsent, resetConsent,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [step, segmentId, primaryChannel, fallbackChannel, templateId, body, subject, smsBody,
      attachment, scheduleNow, previewChannel, excluded, name, purpose, sendDate,
-     phase, result, refreshing, campaign, history],
+     phase, result, refreshing, campaign, history, content, consent],
   );
 }

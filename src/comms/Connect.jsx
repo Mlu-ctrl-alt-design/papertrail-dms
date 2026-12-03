@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import {
   Home20Regular, Send20Regular, People20Regular, History20Regular,
-  Alert20Regular, Add20Regular,
+  Alert20Regular, Add20Regular, DocumentText20Regular, ShieldCheckmark20Regular,
 } from "@fluentui/react-icons";
 import {
   GlobalStyles, ToastProvider, AppShellRoot, Sidebar, TopBar, TopBarIconBtn,
@@ -16,6 +16,8 @@ import { DashboardView } from "./views/Dashboard.jsx";
 import { BroadcastView } from "./views/Broadcast.jsx";
 import { HistoryView } from "./views/History.jsx";
 import { AudiencesView } from "./views/Audiences.jsx";
+import { TemplatesView } from "./views/Templates.jsx";
+import { OptInView } from "./views/OptIn.jsx";
 
 // Connect runs a black top bar rather than the Ezra blue the other prototypes
 // use: this is provincial government chrome, and the neutral bar lets the
@@ -23,11 +25,18 @@ import { AudiencesView } from "./views/Audiences.jsx";
 const BAR = "#101114";
 const BAR_EDGE = "#000";
 
+// Grouped once the WhatsApp Business setup screens arrived: sending and
+// configuring are different jobs done by different people, and a flat list of
+// six peers hid that.
 const NAV = [
   { id: "dashboard", label: "Dashboard", icon: Home20Regular },
+  { section: "Send" },
   { id: "broadcast", label: "New Broadcast", icon: Send20Regular },
   { id: "history", label: "Broadcasts", icon: History20Regular },
   { id: "audiences", label: "Audiences", icon: People20Regular },
+  { section: "WhatsApp Business" },
+  { id: "templates", label: "Templates", icon: DocumentText20Regular },
+  { id: "optin", label: "Opt-in & consent", icon: ShieldCheckmark20Regular },
 ];
 
 const VIEWS = {
@@ -35,6 +44,8 @@ const VIEWS = {
   broadcast: BroadcastView,
   history: HistoryView,
   audiences: AudiencesView,
+  templates: TemplatesView,
+  optin: OptInView,
 };
 
 function Brand() {
@@ -72,7 +83,7 @@ function ShellInner() {
     return () => clearTimeout(t);
   }, [active]);
 
-  const navItems = NAV.map((n) => ({ ...n, icon: <I as={n.icon} size={18} /> }));
+  const navItems = NAV.map((n) => (n.section ? n : { ...n, icon: <I as={n.icon} size={18} /> }));
   const ActiveView = VIEWS[active] || DashboardView;
 
   const sidebarFooter = ({ collapsed }) => (

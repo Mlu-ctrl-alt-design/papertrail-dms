@@ -14,6 +14,8 @@ import { useComms } from "../state.js";
 import {
   SEGMENTS, TEMPLATES, CHANNELS, ORG, deptName, channelReach, CONSENT_LABEL,
 } from "../data.js";
+import { SESSION_RATE } from "../data.js";
+import { contentFor, TEMPLATE_STATUS, SENDER } from "../registry.js";
 import { fmt, smsSegments } from "../helpers.js";
 import { ChannelPreview } from "../previews.jsx";
 import { Card, StepDots, Checkbox, FormGrid, Field, TextField } from "../ui.jsx";
@@ -199,6 +201,17 @@ function StepDetails() {
 
 // ─── Step 2 ───────────────────────────────────────────────────────────────────
 function TemplateChip({ t, selected, onSelect }) {
+  // The composer does not keep its own idea of what is sendable: it reads the
+  // content registry, so a template paused by Meta greys out here the moment
+  // the registry says so.
+  const c = contentFor(t.id);
+  const st = c ? TEMPLATE_STATUS[c.status] : null;
+  const tone = t.freeForm
+    ? { fg: C.warning, bg: C.warningBg, label: "Free text" }
+    : c?.status === "approved"
+      ? { fg: C.success, bg: C.successBg, label: "Approved" }
+      : { fg: C.danger, bg: C.dangerBg, label: st?.label || "Not registered" };
+
   return (
     <button onClick={() => onSelect(t.id)} style={{
       cursor: "pointer", fontFamily: "inherit", textAlign: "left",
@@ -209,16 +222,90 @@ function TemplateChip({ t, selected, onSelect }) {
     }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 3, flexWrap: "wrap" }}>
         <span style={{ fontSize: 12.5, fontWeight: 700, color: selected ? C.brand : C.ink }}>{t.name}</span>
-        {t.meta
-          ? <Pill outline fg={C.success} bg={C.successBg}>Meta approved</Pill>
-          : <Pill outline fg={C.warning} bg={C.warningBg}>Free text</Pill>}
+        <Pill outline fg={tone.fg} bg={tone.bg}>{tone.label}</Pill>
       </div>
       <div style={{ fontSize: 10.5, color: C.muted, lineHeight: 1.4 }}>{t.blurb}</div>
-      {/* The registered template is what Meta actually matches on. */}
-      <div style={{ fontSize: 9.5, color: C.faint, marginTop: 6, fontFamily: "ui-monospace,SFMono-Regular,Menlo,monospace" }}>
-        {t.meta ? `${t.meta.name} · ${t.meta.category} · ${t.meta.language}` : "no template · 24-hour window only"}
+      {/* The Content SID is what Twilio actually sends, and what Meta approved. */}
+      <div style={{ fontSize: 9.5, color: C.faint, marginTop: 6, fontFamily: "ui-monospace,SFMono-Regular,Menlo,monospace", overflow: "hidden", textOverflow: "ellipsis" }}>
+        {c ? `${c.sid.slice(0, 12)}… · ${c.friendlyName}` : "no content template · 24-hour window only"}
       </div>
     </button>
+  );
+}
+
+// ─── Blank messages ───────────────────────────────────────────────────────────
+// The rule the client has to leave the room understanding, stated once, in
+// full, with this send's own numbers in it.
+function BlankMessageRules() {
+  const s = useComms();
+  const p = s.policy;
+  const onWhatsApp = s.channelIds.includes("whatsapp");
+  const fallback = s.channels.find((c) => c.id !== "whatsapp");
+
+  const conditions = [
+    {
+      ok: true,
+      title: "The employee has opted in",
+      detail: `Same condition as any other message. ${fmt(p.optedIn)} of the ${fmt(p.withNumber)} people in this audience with a number have a recorded opt-in.`,
+    },
+    {
+      ok: p.windowOpen > 0,
+      title: "They messaged us in the last 24 hours",
+      detail:
+        `This is the condition a blank message adds, and the one that bites. Meta opens a 24-hour ` +
+        `customer service window when an employee messages the province; inside it you may send ` +
+        `anything you like. Outside it you may only send an approved template. Right now ` +
+        `${fmt(p.windowOpen)} ${p.windowOpen === 1 ? "person has" : "people have"} an open window — ` +
+        `about ${(SESSION_RATE * 100).toFixed(1)}% of the audience, which is normal.`,
+    },
+    {
+      ok: Boolean(fallback),
+      title: "Everyone else needs another channel",
+      detail: fallback
+        ? `The ${fmt(Math.max(0, s.reach - p.windowOpen))} employees outside the window are routed to ${fallback.name} instead, which carries no template requirement at all. That is what makes a blank message usable in practice.`
+        : `With WhatsApp as the only channel there is nowhere for them to go, so this send is blocked. Add ${CHANNELS[1].name} as a fallback, or pick an approved template.`,
+    },
+  ];
+
+  return (
+    <Card
+      title="Sending a blank message"
+      subtitle="Free text is not a template, so WhatsApp treats it differently. Three conditions, all of which must hold."
+      right={
+        <Pill outline fg={p.blockedSend ? C.danger : C.warning} bg={p.blockedSend ? C.dangerBg : C.warningBg}>
+          {p.blockedSend ? "Blocked" : "Restricted"}
+        </Pill>
+      }
+    >
+      {conditions.map((c, i) => (
+        <div key={c.title} style={{
+          display: "flex", gap: 10, padding: "10px 0",
+          borderTop: i === 0 ? "none" : `1px solid ${C.hairline}`,
+        }}>
+          <I as={c.ok ? CheckmarkCircle20Filled : Prohibited20Filled} size={16} color={c.ok ? C.success : C.danger} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: C.ink }}>{c.title}</div>
+            <div style={{ fontSize: 11, color: C.muted, lineHeight: 1.55, marginTop: 2 }}>{c.detail}</div>
+          </div>
+        </div>
+      ))}
+      <div style={{
+        marginTop: 10, background: C.surfaceAlt, border: `1px solid ${C.hairline}`,
+        borderRadius: 6, padding: "10px 12px", fontSize: 11, color: C.text, lineHeight: 1.6,
+      }}>
+        <strong>On the other channels there is no such rule.</strong> SMS, email and the app
+        carry a blank message to the whole audience immediately — consent there rests on the
+        employment contract rather than on Meta. A blank message is therefore the right tool
+        for an SMS-first send, a reply inside a live conversation, or a small group who have
+        just been in touch; it is the wrong tool for a province-wide WhatsApp broadcast, and
+        this screen will say so before you send rather than after.
+      </div>
+      {onWhatsApp && (
+        <div style={{ fontSize: 10.5, color: C.faint, marginTop: 8 }}>
+          Sent through {SENDER.messagingService.name} · {SENDER.number}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -305,6 +392,8 @@ function StepCompose() {
           ))}
         </div>
       </Card>
+
+      {s.freeForm && <BlankMessageRules />}
 
       <Card
         title="Message"
