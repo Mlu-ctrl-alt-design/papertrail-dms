@@ -21,7 +21,7 @@ export const useFinance = () => useContext(FinanceContext);
 export const SECTIONS = [
   "home", "assets", "deferrals", "payables",
   "ledger", "journals", "period-close", "reports",
-  "accounts", "mapping",
+  "accounts", "mapping", "walkthrough",
 ];
 
 export function readRoute() {
@@ -54,6 +54,11 @@ export function useFinanceStore() {
   }, []);
 
   const go = useCallback((path) => navigate(path), []);
+
+  // A guided walkthrough drives the engine with the same pure `state → state`
+  // functions the screens use, so it needs one generic way in rather than a
+  // bespoke store method per step.
+  const apply = useCallback((fn) => setState((s) => fn(s)), []);
 
   const reset = useCallback(() => {
     setState(buildState());
@@ -142,7 +147,7 @@ export function useFinanceStore() {
       openPeriod,
       scope, setScope,
       route, go,
-      reset,
+      reset, apply,
       createAsset, createSupplierInvoice, payInvoice,
       runDepreciation, runAmortisation, closePeriod, runMonthEnd,
     }),

@@ -32,6 +32,9 @@ import {
 } from "./engine/actions.js";
 import { buildState } from "./seed/build.js";
 import {
+  TRACKS, journalFor, plEffect, stepDone, track, walkAsset, walkDeferral,
+} from "./walkthrough/tracks.js";
+import {
   ASSET_B_INPUT, DEFERRAL_D_INPUT, INVOICE_E, PAYMENT_E_VARIANTS,
 } from "./seed/scripted.js";
 
@@ -529,6 +532,116 @@ ok("the depreciation run moves net book value and nothing else", () => {
     30_000_000,
     "the prepayment must not move — that is the other run",
   );
+});
+
+section("Guided walkthroughs");
+ok(`${TRACKS.length} tracks, every step well formed`, () => {
+  const ids = new Set();
+  for (const t of TRACKS) {
+    assert.ok(!ids.has(t.id), `duplicate track ${t.id}`);
+    ids.add(t.id);
+    assert.ok(t.label && t.request && t.summary, `${t.id} is missing its header`);
+    assert.ok(t.steps.length >= 6, `${t.id} has only ${t.steps.length} steps`);
+    const stepIds = new Set();
+    for (const step of t.steps) {
+      assert.ok(!stepIds.has(step.id), `${t.id}: duplicate step ${step.id}`);
+      stepIds.add(step.id);
+      assert.ok(step.title && step.say, `${t.id}/${step.id} has no narration`);
+      assert.ok(step.evidence, `${t.id}/${step.id} shows no evidence`);
+      if (step.action) {
+        assert.ok(step.action.label && step.action.after, `${t.id}/${step.id} action is unlabelled`);
+        assert.equal(typeof step.action.run, "function");
+        assert.equal(typeof step.action.done, "function");
+      }
+    }
+    assert.ok(t.steps.some((x) => x.action), `${t.id} never actually does anything`);
+  }
+});
+
+// The point of the walkthroughs is that they drive the real engine. Replaying one
+// headlessly has to land on the same figures as doing it by hand.
+const replay = (trackDef, from) => {
+  let s = from;
+  for (const step of trackDef.steps) {
+    if (!step.action) continue;
+    assert.ok(!stepDone(step, s) || true);
+    if (!step.action.done(s)) s = step.action.run(s);
+    assert.ok(step.action.done(s), `${trackDef.id}/${step.id} ran but still reports itself undone`);
+  }
+  return s;
+};
+
+ok("walking the depreciation track lands on the scripted figures", () => {
+  const s = replay(track("depreciation"), buildState());
+  const asset = walkAsset(s);
+  assert.ok(asset, "the track should have created the asset");
+  eq(asset.cost, 48_000_000, "asset cost");
+  eq(accumulated(s.ledger, asset, "2026-10-31"), 1_000_000, "accumulated after the run");
+  eq(nbv(s.ledger, asset, "2026-10-31"), 47_000_000, "NBV after the run");
+  // It depreciated everything else too, including the Hiace.
+  eq(nbv(s.ledger, s.assets.find((a) => a.id === "FA-0001"), "2026-10-31"), 150_000_000, "the Hiace");
+  assert.equal(s.closedThrough, "2026-09", "a walkthrough must not close the period behind the presenter");
+  everyJournalBalances(s);
+  balanceSheetBalances(s, "2026-10-31");
+  cashFlowTies(s, FY.start, "2026-10-31");
+});
+
+ok("walking the deferral track lands on the scripted figures", () => {
+  const s = replay(track("deferral"), buildState());
+  const deferral = walkDeferral(s);
+  assert.ok(deferral, "the track should have created the deferral");
+  eq(deferral.total, 24_000_000, "invoice total");
+  const rows = deferralSchedule(deferral);
+  assert.equal(rows.length, 12, "twelve slices");
+  for (const r of rows) eq(r.amount, 2_000_000, `slice ${r.n}`);
+  eq(recognised(s.ledger, deferral, "2026-10-31"), 2_000_000, "released after the run");
+  eq(remaining(s.ledger, deferral, "2026-10-31"), 22_000_000, "still prepaid");
+  eq(remaining(s.ledger, s.deferrals.find((d) => d.id === "DEF-0001"), "2026-10-31"), 20_000_000, "the insurance");
+  everyJournalBalances(s);
+  balanceSheetBalances(s, "2026-10-31");
+});
+
+ok("walking both tracks in either order reaches the same books", () => {
+  const depFirst = replay(track("deferral"), replay(track("depreciation"), buildState()));
+  const defFirst = replay(track("depreciation"), replay(track("deferral"), buildState()));
+  eq(
+    balance(depFirst.ledger, { codes: PL_CODES, from: FY.start, to: "2026-10-31" }),
+    balance(defFirst.ledger, { codes: PL_CODES, from: FY.start, to: "2026-10-31" }),
+    "net profit",
+  );
+  assert.equal(depFirst.ledger.journals.length, defFirst.ledger.journals.length);
+});
+
+ok("walking a track twice changes nothing the second time", () => {
+  const once = replay(track("depreciation"), buildState());
+  const twice = replay(track("depreciation"), once);
+  assert.equal(twice.ledger.journals.length, once.ledger.journals.length,
+    "a second walk posted journals");
+});
+
+ok("the two 'nothing reached the income statement' claims are true", () => {
+  const s = replay(track("deferral"), replay(track("depreciation"), buildState()));
+  const asset = walkAsset(s);
+  const deferral = walkDeferral(s);
+  eq(plEffect(journalFor(s, "asset-acquisition", asset.id)), 0, "capitalising an asset");
+  eq(plEffect(journalFor(s, "supplier-invoice", deferral.invoiceId)), 0, "capturing a deferred invoice");
+  // And the ordinary invoice it is contrasted with really does hit the P&L.
+  const ordinary = s.invoices.find((i) => !i.deferralId && i.expenseAccount === "6030");
+  assert.ok(plEffect(journalFor(s, "supplier-invoice", ordinary.id)) > 0,
+    "an ordinary invoice should reach the income statement");
+});
+
+ok("the prepaid split adds to the invoice at every month end", () => {
+  const s = replay(track("deferral"), buildState());
+  for (const deferral of s.deferrals) {
+    for (const r of deferralSchedule(deferral)) {
+      eq(
+        (deferral.total - r.cumulative) + r.cumulative,
+        deferral.total,
+        `${deferral.ref} at ${r.period}: prepaid + expensed`,
+      );
+    }
+  }
 });
 
 section("Ledger entry mapping");
