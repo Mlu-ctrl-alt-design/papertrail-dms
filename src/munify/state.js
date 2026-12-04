@@ -20,6 +20,9 @@ export function useMunifyStore() {
   const [reviewPoints, setReviewPoints] = useState(REVIEW_POINTS);
   const [signoff, setSignoff] = useState(SIGNOFF);
   const [drill, setDrill] = useState(null);   // an AFS line id opened to its TB lines
+  // 12 = the annual statements; anything less is an interim run at that
+  // period end, from the same engagement and the same ledger.
+  const [period, setPeriod] = useState(12);
 
   // Approve a pending audit adjustment. Posting it is what lets the note it
   // feeds be finalised, which is why the review point clears with it.
@@ -71,12 +74,13 @@ export function useMunifyStore() {
     setReviewPoints(REVIEW_POINTS);
     setSignoff(SIGNOFF);
     setDrill(null);
+    setPeriod(12);
   };
 
   const validation = useMemo(() => validationSummary(TB), []);
 
-  const performance = useMemo(() => evaluate(PERFORMANCE), []);
-  const position = useMemo(() => evaluate(POSITION), []);
+  const performance = useMemo(() => evaluate(PERFORMANCE, "amount", period), [period]);
+  const position = useMemo(() => evaluate(POSITION, "amount", period), [period]);
   const priorPerformance = useMemo(() => evaluate(PERFORMANCE, "prior"), []);
   const priorPosition = useMemo(() => evaluate(POSITION, "prior"), []);
   const flow = useMemo(() => cashFlow(), []);
@@ -117,9 +121,10 @@ export function useMunifyStore() {
     reviewPoints, openPoints, clearReviewPoint, answerReviewPoint,
     signoff, nextSigner, sign,
     performance, position, priorPerformance, priorPosition, flow, changes, qa, budget,
+    period, setPeriod, interim: period < 12,
     openItems: openItems(),
     drill, setDrill,
     reset,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [adjustments, reviewPoints, signoff, drill]);
+  }), [adjustments, reviewPoints, signoff, drill, period]);
 }

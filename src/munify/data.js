@@ -495,3 +495,99 @@ export const TEAM = [
   { initials: "NN", name: "N. Ndaba", role: "Chief Financial Officer", colour: "#8764b8" },
   { initials: "MS", name: "M. Sebetha", role: "Accounting Officer", colour: "#a4262c" },
 ];
+
+// ─── Periods ──────────────────────────────────────────────────────────────────
+// A municipal financial year runs July to June, so period 1 is July and period
+// 6 is December. Interim statements are produced from this same engagement at
+// any period end — the only thing that changes is how much of the year is in
+// the figures.
+const MONTHS = [
+  ["July", 2025], ["August", 2025], ["September", 2025], ["October", 2025],
+  ["November", 2025], ["December", 2025], ["January", 2026], ["February", 2026],
+  ["March", 2026], ["April", 2026], ["May", 2026], ["June", 2026],
+];
+const LAST_DAY = [31, 31, 30, 31, 30, 31, 31, 28, 31, 30, 31, 30];
+
+export const PERIODS = MONTHS.map(([m, y], i) => ({
+  n: i + 1,
+  month: m,
+  year: y,
+  label: `Period ${i + 1} — ${m} ${y}`,
+  end: `${LAST_DAY[i]} ${m} ${y}`,
+  interim: i < 11,
+}));
+
+export const periodByN = (n) => PERIODS.find((p) => p.n === Number(n)) || PERIODS[11];
+
+// Monthly profile per line, deterministic from its id so a period run is
+// stable across reloads. Service revenue peaks in winter, grants arrive in
+// tranches, salaries are flat — the shape matters because a presenter will be
+// asked why period 6 is not simply half the year.
+function profile(id) {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i += 1) {
+    h = (h ^ id.charCodeAt(i)) >>> 0;
+    h = (h * 16777619) >>> 0;
+  }
+  const w = [];
+  for (let i = 0; i < 12; i += 1) {
+    h = (h * 1103515245 + 12345) >>> 0;
+    w.push(0.6 + ((h % 900) / 1000)); // 0.60 – 1.50
+  }
+  const total = w.reduce((a, b) => a + b, 0);
+  return w.map((x) => x / total);
+}
+
+const PROFILE = {};
+const weightsFor = (id) => (PROFILE[id] || (PROFILE[id] = profile(id)));
+
+// Cumulative share of the year elapsed at the end of a period, for one line.
+export const cumulativeShare = (id, period) =>
+  weightsFor(id).slice(0, Math.max(0, Math.min(12, period))).reduce((a, b) => a + b, 0);
+
+// The value of a trial-balance line at a period end.
+//   · flows (revenue and expenditure) accumulate month by month;
+//   · balances move from last year's closing towards this year's.
+// At period 12 both return exactly the audited annual figure, so the interim
+// run and the annual run are the same statement at different dates.
+export const isFlowItem = (code) => code.startsWith("ITM-REV") || code.startsWith("ITM-EXP");
+
+// The value of a trial-balance line at a period end.
+//   · flows (revenue and expenditure) accumulate month by month;
+//   · balances move from last year's closing towards this year's;
+//   · accumulated surplus does not move at all during the year — the surplus
+//     to date sits in the flows and only closes to it at year end;
+//   · receivables absorb the residual, which is what makes an interim trial
+//     balance balance in a real ledger too: the double entry to this month's
+//     revenue is this month's debtor.
+//
+// At period 12 every line returns exactly the audited annual figure, so the
+// interim run and the annual run are the same statement at different dates.
+const PERIOD_PLUG = "ITM-AST-CUR-REX";
+
+function rawAt(line, period) {
+  if (line.item === "ITM-NET-ACC" || line.item === "ITM-NET-RES") return line.amount;
+  const share = cumulativeShare(line.id, period);
+  if (isFlowItem(line.item)) return Math.round(line.amount * share);
+  return Math.round(line.prior + (line.amount - line.prior) * share);
+}
+
+const PERIOD_CACHE = {};
+
+function residualFor(period) {
+  if (PERIOD_CACHE[period] === undefined) {
+    PERIOD_CACHE[period] = -TB
+      .filter((l) => l.item !== PERIOD_PLUG)
+      .reduce((n, l) => n + rawAt(l, period), 0);
+  }
+  return PERIOD_CACHE[period];
+}
+
+export function lineAt(line, period) {
+  if (!period || period >= 12) return line.amount;
+  if (line.item !== PERIOD_PLUG) return rawAt(line, period);
+  // Receivables carry the residual, split across the lines on that item.
+  const plugLines = TB.filter((l) => l.item === PERIOD_PLUG);
+  const share = 1 / plugLines.length;
+  return Math.round(residualFor(period) * share);
+}

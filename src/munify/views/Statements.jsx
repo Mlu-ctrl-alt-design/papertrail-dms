@@ -9,11 +9,11 @@ import {
 } from "@fluentui/react-icons";
 import { Drawer, I, useMaxWidth, BP } from "../../components/index.js";
 import {
-  ViewHeader, Pill, Tabs, Card,
+  ViewHeader, Pill, Tabs, Card, Select,
 } from "../chrome.jsx";
 import { C, MU } from "../tokens.js";
 import { useMunify } from "../state.js";
-import { MUNICIPALITY, ENGAGEMENT } from "../data.js";
+import { MUNICIPALITY, ENGAGEMENT, PERIODS, periodByN } from "../data.js";
 import { SEGMENTS, lookup, dataString } from "../mscoa.js";
 import { linesFor } from "../afs.js";
 import { R, pct } from "../format.js";
@@ -21,7 +21,7 @@ import { R, pct } from "../format.js";
 const NUM = { fontVariantNumeric: "tabular-nums", textAlign: "right", whiteSpace: "nowrap" };
 
 // ─── Statement table ──────────────────────────────────────────────────────────
-function StatementRows({ rows, priorValues, onDrill, noteCol = true }) {
+function StatementRows({ rows, priorValues, onDrill, noteCol = true, currentLabel, priorLabel }) {
   return (
     <div style={{ minWidth: 0 }}>
       <div style={{
@@ -30,8 +30,8 @@ function StatementRows({ rows, priorValues, onDrill, noteCol = true }) {
       }}>
         <span style={{ flex: 1, minWidth: 0 }} />
         {noteCol && <span style={{ width: 44, ...NUM }}>Note</span>}
-        <span style={{ width: 150, ...NUM }}>{ENGAGEMENT.yearEnd}</span>
-        <span style={{ width: 150, ...NUM }}>{ENGAGEMENT.priorYearEnd}</span>
+        <span style={{ width: 150, ...NUM }}>{currentLabel || ENGAGEMENT.yearEnd}</span>
+        <span style={{ width: 150, ...NUM }}>{priorLabel || ENGAGEMENT.priorYearEnd}</span>
       </div>
 
       {rows.map((r, i) => {
@@ -84,9 +84,9 @@ function StatementRows({ rows, priorValues, onDrill, noteCol = true }) {
 
 // ─── Drill ────────────────────────────────────────────────────────────────────
 // An AFS figure opened to the mSCOA lines behind it.
-function DrillDrawer({ row, onClose }) {
-  const lines = linesFor(row.id);
-  const total = lines.reduce((n, l) => n + l.amount, 0) * row.sign;
+function DrillDrawer({ row, onClose, period }) {
+  const lines = linesFor(row.id, period);
+  const total = lines.reduce((n, l) => n + l.at, 0) * row.sign;
   return (
     <Drawer onClose={onClose} width={700}>
       <div style={{ padding: "16px 20px", borderBottom: `1px solid ${C.hairline}`, flexShrink: 0, display: "flex", justifyContent: "space-between", gap: 12 }}>
@@ -109,7 +109,7 @@ function DrillDrawer({ row, onClose }) {
             <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 13px", background: C.surfaceAlt }}>
               <span style={{ fontFamily: "ui-monospace,SFMono-Regular,Menlo,monospace", fontSize: 10.5, color: C.faint }}>{l.id}</span>
               <span style={{ fontSize: 12, fontWeight: 600, color: C.ink, flex: 1, minWidth: 0 }}>{l.itemRef?.name}</span>
-              <span style={{ fontSize: 12, fontWeight: 700, color: C.ink, ...NUM }}>{R(l.amount * row.sign)}</span>
+              <span style={{ fontSize: 12, fontWeight: 700, color: C.ink, ...NUM }}>{R(l.at * row.sign)}</span>
             </div>
             <div style={{ padding: "9px 13px", display: "flex", gap: 5, flexWrap: "wrap" }}>
               {SEGMENTS.map((seg) => {
@@ -151,6 +151,27 @@ function DrillDrawer({ row, onClose }) {
 }
 
 // ─── View ─────────────────────────────────────────────────────────────────────
+// The heading the National Treasury specimen puts above every statement.
+function StatementHeading({ title, asAt, interim }) {
+  return (
+    <div style={{ textAlign: "center", padding: "4px 0 14px", borderBottom: `1px solid ${C.hairline}`, marginBottom: 12 }}>
+      <div style={{ fontSize: 14, fontWeight: 700, color: C.ink, letterSpacing: "0.3px" }}>
+        {MUNICIPALITY.name.toUpperCase()}
+      </div>
+      <div style={{ fontSize: 10.5, color: C.muted, marginTop: 2 }}>
+        {MUNICIPALITY.demarcation} · {MUNICIPALITY.category}
+      </div>
+      <div style={{ fontSize: 12.5, fontWeight: 700, color: C.ink, marginTop: 9 }}>
+        {interim ? "INTERIM " : ""}{title.toUpperCase()}
+      </div>
+      <div style={{ fontSize: 11.5, color: C.ink, marginTop: 2 }}>{asAt}</div>
+      <div style={{ fontSize: 10.5, color: C.faint, marginTop: 4 }}>
+        Figures in Rand · prepared in accordance with the {ENGAGEMENT.framework}
+      </div>
+    </div>
+  );
+}
+
 const TABS = [
   { id: "performance", label: "Financial Performance" },
   { id: "position", label: "Financial Position" },
@@ -164,6 +185,14 @@ export function StatementsView() {
   const narrow = useMaxWidth(BP.md);
   const [tab, setTab] = useState("performance");
   const [drill, setDrill] = useState(null);
+
+  const p = periodByN(s.period);
+  const asAt = s.interim
+    ? (tab === "position" ? `As at ${p.end}` : `For the ${p.n} month${p.n === 1 ? "" : "s"} ended ${p.end}`)
+    : (tab === "position" ? `As at ${ENGAGEMENT.yearEnd}` : `For the year ended ${ENGAGEMENT.yearEnd}`);
+
+  // The current column is headed by the date the figures are at.
+  const colLabel = s.interim ? p.end : ENGAGEMENT.yearEnd;
 
   const title = {
     performance: "Statement of Financial Performance",
@@ -182,8 +211,33 @@ export function StatementsView() {
           { label: "Print / PDF", onClick: () => window.print() },
           { label: "Export" },
         ]}
+        action={
+          <>
+            <span style={{ fontSize: 11, fontWeight: 600, color: C.muted, textTransform: "uppercase", letterSpacing: "0.4px" }}>
+              Reporting period
+            </span>
+            <span style={{ width: 290 }}>
+              <Select
+                size="sm"
+                value={String(s.period)}
+                onChange={(e) => s.setPeriod(Number(e.target.value))}
+                options={[
+                  { value: "12", label: `Annual — year ended ${ENGAGEMENT.yearEnd}` },
+                  ...PERIODS.filter((x) => x.interim).map((x) => ({
+                    value: String(x.n), label: `Interim — ${x.label} (${x.end})`,
+                  })),
+                ]}
+              />
+            </span>
+            {s.interim && <Pill fg={C.warning} bg={C.warningBg}>Interim · unaudited</Pill>}
+          </>
+        }
         title="Annual Financial Statements"
-        subtitle={`${MUNICIPALITY.name} · year ended ${ENGAGEMENT.yearEnd} · ${ENGAGEMENT.specimen}`}
+        subtitle={
+          s.interim
+            ? `${MUNICIPALITY.name} · interim statements to ${p.end} · ${ENGAGEMENT.specimen}`
+            : `${MUNICIPALITY.name} · year ended ${ENGAGEMENT.yearEnd} · ${ENGAGEMENT.specimen}`
+        }
       />
       <div style={{ flex: 1, overflow: "auto", padding: 20 }}>
         <div style={{ maxWidth: 1320, margin: "0 auto", display: "flex", flexDirection: "column", gap: 16 }}>
@@ -194,7 +248,7 @@ export function StatementsView() {
             subtitle={
               tab === "budget"
                 ? "GRAP 24 · approved budget on the comparable basis, against actual"
-                : `${MUNICIPALITY.name} · ${ENGAGEMENT.framework} · figures in Rand`
+                : asAt
             }
             right={
               tab === "cashflow"
@@ -213,11 +267,14 @@ export function StatementsView() {
                   : <span style={{ fontSize: 10.5, color: C.faint }}>Click any line to drill to the ledger</span>
             }
           >
+            <StatementHeading title={title} asAt={asAt} interim={s.interim} />
             {tab === "performance" && (
-              <StatementRows rows={s.performance.rows} priorValues={s.priorPerformance.values} onDrill={setDrill} />
+              <StatementRows rows={s.performance.rows} priorValues={s.priorPerformance.values} onDrill={setDrill}
+                             currentLabel={colLabel} priorLabel={ENGAGEMENT.priorYearEnd} />
             )}
             {tab === "position" && (
-              <StatementRows rows={s.position.rows} priorValues={s.priorPosition.values} onDrill={setDrill} />
+              <StatementRows rows={s.position.rows} priorValues={s.priorPosition.values} onDrill={setDrill}
+                             currentLabel={colLabel} priorLabel={ENGAGEMENT.priorYearEnd} />
             )}
 
             {tab === "changes" && (
@@ -346,7 +403,7 @@ export function StatementsView() {
         </div>
       </div>
 
-      {drill && <DrillDrawer row={drill} onClose={() => setDrill(null)} />}
+      {drill && <DrillDrawer row={drill} period={s.period} onClose={() => setDrill(null)} />}
     </>
   );
 }

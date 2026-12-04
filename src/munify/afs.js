@@ -14,7 +14,7 @@
 //   · Statement of Comparison of Budget and Actual Amounts (GRAP 24)
 
 import { ITEMS } from "./mscoa.js";
-import { TB, postedAdjustments, PRIOR_SURPLUS } from "./data.js";
+import { TB, postedAdjustments, PRIOR_SURPLUS, lineAt } from "./data.js";
 
 // ─── Figures ──────────────────────────────────────────────────────────────────
 // Signed, debit-positive, straight off the trial balance. The statements flip
@@ -29,14 +29,21 @@ const adjFor = (afsLine, field) => {
 };
 
 // Raw signed balance on an AFS line, before and after adjustments.
-export const rawFor = (afsLine, field = "amount") =>
-  TB.filter((l) => l.itemRef?.afsLine === afsLine).reduce((n, l) => n + l[field], 0);
+//
+// `period` runs an interim statement: 12 (or omitted) is the full year, 6 is
+// the half year to 31 December. The comparative column is always the prior
+// year end, as the specimen presents it.
+export const rawFor = (afsLine, field = "amount", period = 12) =>
+  TB.filter((l) => l.itemRef?.afsLine === afsLine)
+    .reduce((n, l) => n + (field === "prior" ? l.prior : lineAt(l, period)), 0);
 
-export const figureFor = (afsLine, field = "amount") =>
-  rawFor(afsLine, field) + adjFor(afsLine, field);
+export const figureFor = (afsLine, field = "amount", period = 12) =>
+  rawFor(afsLine, field, period) + adjFor(afsLine, field);
 
 // Trial-balance lines behind an AFS line — what a drill-down opens.
-export const linesFor = (afsLine) => TB.filter((l) => l.itemRef?.afsLine === afsLine);
+export const linesFor = (afsLine, period = 12) =>
+  TB.filter((l) => l.itemRef?.afsLine === afsLine)
+    .map((l) => ({ ...l, at: lineAt(l, period) }));
 
 // ─── Row specs ────────────────────────────────────────────────────────────────
 // kind: "head" (section heading) · "line" (sums an AFS line) · "sum" (an
@@ -132,17 +139,17 @@ export const POSITION = [
 // ─── Evaluation ───────────────────────────────────────────────────────────────
 // Rows are evaluated in order, so a sum may only reference rows above it —
 // which is also what makes the statement auditable.
-export function evaluate(spec, field = "amount") {
+export function evaluate(spec, field = "amount", period = 12) {
   const values = {};
   const out = spec.map((r) => {
     if (r.kind === "head") return { ...r };
     if (r.kind === "line") {
       // Accumulated surplus closes with the year's surplus, as the specimen
       // presents it; the trial balance carries the opening balance.
-      const v = figureFor(r.id, field) * r.sign;
+      const v = figureFor(r.id, field, period) * r.sign;
       values[r.id] = v;
       if (r.id === "pos-net-accumulated") {
-        values["pos-net-accumulated-closing"] = v + surplusFor(field);
+        values["pos-net-accumulated-closing"] = v + surplusFor(field, period);
         return { ...r, value: values["pos-net-accumulated-closing"] };
       }
       return { ...r, value: v };
@@ -156,17 +163,17 @@ export function evaluate(spec, field = "amount") {
 }
 
 // Surplus is needed by the position statement, so it is computed on its own.
-export function surplusFor(field = "amount") {
-  const { values } = evaluateRaw(PERFORMANCE, field);
+export function surplusFor(field = "amount", period = 12) {
+  const { values } = evaluateRaw(PERFORMANCE, field, period);
   return values.surplus;
 }
 
-function evaluateRaw(spec, field) {
+function evaluateRaw(spec, field, period = 12) {
   const values = {};
   spec.forEach((r) => {
     if (r.kind === "head") return;
     if (r.kind === "line") {
-      values[r.id] = figureFor(r.id, field) * r.sign;
+      values[r.id] = figureFor(r.id, field, period) * r.sign;
       return;
     }
     const signs = r.signs || r.of.map(() => 1);

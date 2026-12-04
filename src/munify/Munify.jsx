@@ -21,6 +21,8 @@ import {
 } from "./chrome.jsx";
 import { MU } from "./tokens.js";
 import { DashboardView } from "./views/Dashboard.jsx";
+import { ImportView } from "./views/Import.jsx";
+import { EnvironmentView } from "./views/Environment.jsx";
 import { TrialBalanceView } from "./views/TrialBalance.jsx";
 import { MscoaView } from "./views/Mscoa.jsx";
 import { LeadSheetsView } from "./views/LeadSheets.jsx";
@@ -34,6 +36,7 @@ import { StatementsView } from "./views/Statements.jsx";
 // to that module.
 const MODULES = [
   { id: "dashboard", label: "Main Menu" },
+  { id: "import", label: "Import" },
   { id: "tb", label: "Trial Balance" },
   { id: "lead", label: "Lead Sheets" },
   { id: "journals", label: "Adjustments" },
@@ -41,10 +44,12 @@ const MODULES = [
   { id: "signoff", label: "Sign-off" },
   { id: "statements", label: "Financial Statements" },
   { id: "mscoa", label: "mSCOA & Mapping" },
+  { id: "about", label: "About" },
 ];
 
 const VIEWS = {
   dashboard: DashboardView,
+  import: ImportView,
   tb: TrialBalanceView,
   lead: LeadSheetsView,
   journals: JournalsView,
@@ -52,19 +57,22 @@ const VIEWS = {
   signoff: SignOffView,
   statements: StatementsView,
   mscoa: MscoaView,
+  about: EnvironmentView,
 };
 
 // What the status bar reports, per screen — the platform names the record
 // being edited rather than describing the page.
 const STATUS = {
   dashboard: "Edit Engagement",
-  tb: "Edit TrialBalanceImport",
+  import: "Edit TrialBalanceImport",
+  tb: "Edit TrialBalance",
   lead: "Edit LeadSheet",
   journals: "Edit AdjustmentJournal",
   review: "Edit ReviewPoint",
   signoff: "Edit SignOffChain",
   statements: "View AnnualFinancialStatements",
   mscoa: "Edit ObjectMetadata",
+  about: "View SystemEnvironment",
 };
 
 function ShellInner() {
