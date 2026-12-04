@@ -10,6 +10,7 @@
 //   #/wa      → OPFA WhatsApp complainant simulator
 //   #/opfa    → Ezra OPFA Console (the same store, the agent's side)
 //   #/finance → Ezra360 Financials (accounting engine demo)
+//   #/munify  → Ezra360 Munify AFS (municipal annual financial statements)
 //
 // A small floating switcher renders bottom-left so the prototypes are reachable
 // without remembering URLs. It collapses to a single button — it is scaffolding
@@ -24,6 +25,7 @@ import CONNECT from "./comms/Connect.jsx";
 import WA from "./opfa/WhatsApp.jsx";
 import OPFA from "./opfa/Console.jsx";
 import FINANCE from "./finance/Finance.jsx";
+import MUNIFY from "./munify/Munify.jsx";
 
 // Exact-segment match rather than a substring chain: with seven apps the chain
 // starts colliding, and when it does it fails silently by falling through to
@@ -42,10 +44,14 @@ const APPS = [
   { id: "wa", label: "WhatsApp", title: "OPFA WhatsApp — Complainant" },
   { id: "opfa", label: "OPFA", title: "Ezra OPFA Console" },
   { id: "finance", label: "Finance", title: "Ezra360 Financials" },
+  { id: "munify", label: "Munify", title: "Ezra360 Munify AFS" },
 ];
 
-// Seven ternary arms on one line stopped reading a while ago.
-const SCREENS = { dms: DMS, epms: EPMS, payroll: PAYROLL, connect: CONNECT, wa: WA, opfa: OPFA, finance: FINANCE };
+// A ternary chain stopped reading a while ago.
+const SCREENS = {
+  dms: DMS, epms: EPMS, payroll: PAYROLL, connect: CONNECT,
+  wa: WA, opfa: OPFA, finance: FINANCE, munify: MUNIFY,
+};
 
 const STORE_KEY = "ezra360.switcher.open";
 
